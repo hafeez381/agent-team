@@ -10,3 +10,5 @@ pa4_outputs.zip
 .DS_Store
 .vscode/
 .idea/
+kaggle/build/
+audit/sheet.md
