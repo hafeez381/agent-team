@@ -32,7 +32,10 @@ def truncate_output(text: str, max_chars: int = 4000) -> str:
     max_chars // 2 characters, joined by the marker f"\\n[... {k} characters omitted ...]\\n", where k is the
     number of characters dropped. (Head and tail both matter: errors are often at the end.)
     """
-    raise NotImplementedError("TODO A3: truncate_output")
+    if len(text) <= max_chars:
+        return text
+    h = max_chars // 2
+    return f"{text[:h]}\n[... {len(text) - 2 * h} characters omitted ...]\n{text[len(text) - h:]}"
 
 
 def compact_history(messages: list[dict], max_tokens: int, count_fn=count_tokens) -> list[dict]:
@@ -50,4 +53,38 @@ def compact_history(messages: list[dict], max_tokens: int, count_fn=count_tokens
         called in them with counts (f"tools used: view_file x3, run_tests x1"). If a run_tests result was
         dropped, it also includes the first line of the latest one (f"last test result: {line}").
     """
-    raise NotImplementedError("TODO A3: compact_history")
+    if count_fn(messages) <= max_tokens:
+        return list(messages)
+    h = 0
+    while h < len(messages) and messages[h]["role"] == "system":
+        h += 1
+    h = min(h + 1, len(messages))  # plus the first user message
+    head = messages[:h]
+
+    def build(t: int) -> list[dict]:
+        dropped = messages[h:t]
+        counts: dict[str, int] = {}
+        for m in dropped:
+            for tc in m.get("tool_calls") or []:
+                name = tc.get("function", {}).get("name", "")
+                counts[name] = counts.get(name, 0) + 1
+        note = f"{COMPACT_PREFIX} {len(dropped)} messages removed"
+        if counts:
+            note += "; tools used: " + ", ".join(f"{k} x{v}" for k, v in counts.items())
+        # a result is a run_tests result if the assistant message that asked for it named run_tests
+        ids = {tc.get("id") for m in dropped for tc in m.get("tool_calls") or []
+               if tc.get("function", {}).get("name") == "run_tests"}
+        results = [m for m in dropped if m["role"] == "tool" and m.get("tool_call_id") in ids]
+        if results:
+            first = (results[-1].get("content") or "").split("\n", 1)[0]
+            note += f"; last test result: {first}"
+        return head + [{"role": "user", "content": note + "]"}] + messages[t:]
+
+    allowed = [t for t in range(h, len(messages)) if messages[t]["role"] != "tool"]
+    if not allowed:
+        return list(messages)
+    for t in allowed:
+        out = build(t)
+        if count_fn(out) <= max_tokens:
+            return out
+    return build(allowed[-1])
